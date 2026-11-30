@@ -35,6 +35,10 @@ tracing-subscriber.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 
+# Whether it runs elevated, which blocks dropping files from Explorer (app.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+
 [build-dependencies]
 # The icon and version resource of rustzilla.exe (build.rs).
 embed-resource = "3"
@@ -87,6 +91,8 @@ minimumSystemVersion = "11.0"
 [package.metadata.packager.nsis]
 installerIcon = "../../assets/icon/rustzilla.ico"
 installMode = "perMachine"
+# cargo-packager's template, launching the app unelevated after installing.
+template = "../../assets/windows/installer.nsi"
 
 [package.metadata.packager.wix]
 languages = ["en-US"]

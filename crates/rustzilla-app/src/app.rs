@@ -328,6 +328,14 @@ impl App {
         for problem in problems {
             app.log(LogKind::Error, problem);
         }
+        if local::elevated() {
+            app.log(
+                LogKind::Error,
+                "RustZilla runs as administrator, so Windows blocks dropping files from \
+                 Explorer; start it normally to drag files in"
+                    .into(),
+            );
+        }
         app
     }
 
@@ -1082,7 +1090,12 @@ impl App {
                     self.set_policy(policy);
                 }
                 ui.separator();
-                if icons::menu_item(ui, Icon::Stop, "Cancel all transfers", true) {
+                if icons::menu_item(
+                    ui,
+                    Icon::Stop,
+                    "Cancel all transfers",
+                    self.any_cancellable(),
+                ) {
                     self.each_transfers(Transfers::cancel_all);
                     ui.close();
                 }
@@ -1429,7 +1442,13 @@ impl App {
             {
                 self.settings.show_log = !self.settings.show_log;
             }
-            if icons::icon_button(ui, Icon::Stop, "Cancel all transfers").clicked() {
+            if ui
+                .add_enabled_ui(self.any_cancellable(), |ui| {
+                    icons::icon_button(ui, Icon::Stop, "Cancel all transfers")
+                })
+                .inner
+                .clicked()
+            {
                 self.each_transfers(Transfers::cancel_all);
             }
             ui.separator();
@@ -1576,6 +1595,19 @@ impl App {
             .collect()
     }
 
+    /// Whether any tab has a transfer that can still be cancelled: queued,
+    /// running or waiting for an answer.
+    fn any_cancellable(&self) -> bool {
+        (0..self.tabs.len()).any(|t| {
+            self.tab_at(t)
+                .transfers
+                .queue()
+                .items
+                .iter()
+                .any(|i| !i.state.finished())
+        })
+    }
+
     fn each_transfers(&self, f: impl Fn(&Transfers)) {
         for t in 0..self.tabs.len() {
             f(&self.tab_at(t).transfers);
@@ -1648,7 +1680,13 @@ impl App {
                 if icons::icon_button(ui, Icon::Trash, "Clear finished transfers").clicked() {
                     self.each_transfers(Transfers::remove_finished);
                 }
-                if icons::icon_button(ui, Icon::Stop, "Cancel all transfers").clicked() {
+                if ui
+                    .add_enabled_ui(self.any_cancellable(), |ui| {
+                        icons::icon_button(ui, Icon::Stop, "Cancel all transfers")
+                    })
+                    .inner
+                    .clicked()
+                {
                     self.each_transfers(Transfers::cancel_all);
                 }
                 ui.separator();
@@ -2788,6 +2826,91 @@ impl App {
         }
     }
 
+    /// What a drag will do. Entries dragged between the sides get a copy
+    /// cursor over the other side and a no-drop one elsewhere, with a label
+    /// at the pointer: egui's own "grabbing" cursor is the four-way move
+    /// arrow on Windows. Files dragged in from the desktop mark the remote
+    /// side, where they go up to.
+    fn drag_feedback(
+        &self,
+        ctx: &egui::Context,
+        local: egui::Rect,
+        remote: egui::Rect,
+        connected: bool,
+    ) {
+        if let Some(payload) = egui::DragAndDrop::payload::<crate::pane::DragPayload>(ctx)
+            && let Some(pointer) = ctx.pointer_latest_pos()
+        {
+            let (target, icon, verb) = match payload.side {
+                Side::Local => (remote, Icon::Upload, "Upload"),
+                Side::Remote => (local, Icon::Download, "Download"),
+            };
+            let over = target.contains(pointer);
+            ctx.set_cursor_icon(if over {
+                egui::CursorIcon::Copy
+            } else {
+                egui::CursorIcon::NoDrop
+            });
+            let what = match payload.names.as_slice() {
+                [name] => name.clone(),
+                names => format!("{} items", names.len()),
+            };
+            egui::Area::new(egui::Id::new("drag-label"))
+                .order(egui::Order::Tooltip)
+                .fixed_pos(pointer + egui::vec2(16.0, 12.0))
+                .interactable(false)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_opacity(if over { 1.0 } else { 0.6 });
+                        ui.horizontal(|ui| {
+                            ui.add(icon.sized(ui, 14.0));
+                            ui.label(format!("{verb} {what}"));
+                        });
+                    });
+                });
+        }
+
+        let hovered = ctx.input(|i| i.raw.hovered_files.len());
+        if hovered > 0 {
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("file-drop"),
+            ));
+            let visuals = ctx.global_style().visuals.clone();
+            let (stroke, text) = if connected {
+                let what = if hovered == 1 {
+                    "the file".to_owned()
+                } else {
+                    format!("{hovered} files")
+                };
+                (
+                    theme::ACCENT,
+                    format!("Drop to upload {what} to {}", self.tab.remote.path),
+                )
+            } else {
+                (
+                    visuals.weak_text_color(),
+                    "Connect to a server to upload".to_owned(),
+                )
+            };
+            let rect = remote.shrink(8.0);
+            painter.rect_filled(rect, 6, visuals.extreme_bg_color.gamma_multiply(0.85));
+            painter.rect_stroke(
+                rect,
+                6,
+                egui::Stroke::new(2.0, stroke),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(15.0),
+                visuals.text_color(),
+            );
+        }
+    }
+
     fn site_manager_ui(&mut self, ctx: &egui::Context) {
         let Some(manager) = &mut self.site_manager else {
             return;
@@ -2906,6 +3029,7 @@ impl eframe::App for App {
         let remote = egui::CentralPanel::default()
             .frame(pane_frame)
             .show(ui, |ui| self.tab.remote.ui(ui, "Remote site", connected));
+        self.drag_feedback(&ctx, local.response.rect, remote.response.rect, connected);
         let pressed = ctx.input(|i| i.pointer.any_pressed());
         if pressed && local.response.contains_pointer() {
             self.tab.focus = Side::Local;

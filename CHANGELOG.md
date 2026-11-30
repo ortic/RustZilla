@@ -6,6 +6,23 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Drop hints**: files dragged in from the desktop mark the remote side
+  with where they'll be uploaded to; entries dragged between the sides show
+  what they'll do at the pointer.
+
+### Fixed
+
+- **Dropping files from Explorer on Windows**: the installer started
+  RustZilla with its own administrator rights, and Windows blocks drops
+  from Explorer onto such a window. It now starts RustZilla as the user,
+  and RustZilla says so in the log when it runs as administrator.
+- **The cursor while dragging between the sides** was the four-way move
+  arrow on Windows; it's a copy cursor over the other side now.
+- **Cancel all transfers** is only enabled while there's a transfer to
+  cancel.
+
 ## [0.2.0] - 2026-11-23
 
 ### Added
